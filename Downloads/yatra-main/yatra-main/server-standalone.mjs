@@ -75,6 +75,45 @@ class MemStorage {
         timestamp: new Date().toISOString()
       });
     });
+
+    // Sample Lost & Found reports
+    const sampleLostFound = [
+      {
+        type: 'missing_person',
+        name: 'Rajesh Kumar',
+        age: '45',
+        description: 'Wearing white kurta, black glasses',
+        lastSeenLocation: 'Main Ghat Area, near Temple',
+        contactInfo: 'rajesh@email.com',
+        reporterName: 'Priya Kumar',
+        reporterPhone: '+91-9876543210',
+        additionalInfo: 'Last seen around 2 PM near the main temple',
+        reportedBy: 'pilgrim_user',
+        status: 'active'
+      },
+      {
+        type: 'found_item',
+        name: 'Black leather wallet',
+        age: '',
+        description: 'Contains ID cards and some cash',
+        lastSeenLocation: 'Bridge Junction, lost and found desk',
+        contactInfo: '',
+        reporterName: 'Security Guard',
+        reporterPhone: '+91-9876543211',
+        additionalInfo: 'Found near bridge entrance, handed to security',
+        reportedBy: 'security_user',
+        status: 'active'
+      }
+    ];
+
+    sampleLostFound.forEach(data => {
+      const id = randomUUID();
+      this.lostFound.set(id, {
+        id,
+        ...data,
+        timestamp: new Date().toISOString()
+      });
+    });
   }
 
   async getUserByIdentifier(identifier) {
@@ -149,12 +188,42 @@ class MemStorage {
     return message;
   }
 
+  async createLostFoundReport(insertReport) {
+    const id = randomUUID();
+    const report = { 
+      ...insertReport, 
+      id,
+      timestamp: new Date().toISOString(),
+      status: 'active'
+    };
+    this.lostFound.set(id, report);
+    return report;
+  }
+
+  async getLostFoundReports() {
+    return Array.from(this.lostFound.values())
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+  }
+
+  async updateLostFoundStatus(id, status, notes) {
+    const report = this.lostFound.get(id);
+    if (report) {
+      report.status = status;
+      report.notes = notes;
+      report.updatedAt = new Date().toISOString();
+      return report;
+    }
+    return null;
+  }
+
   async getOverviewStats() {
     const activeAlerts = await this.getActiveAlerts();
+    const activeLostFound = Array.from(this.lostFound.values()).filter(r => r.status === 'active');
     
     return {
       totalPilgrims: 2847325,
       activeAlerts: activeAlerts.length,
+      activeLostFound: activeLostFound.length,
       dronesActive: "24/28",
       responseTime: "3m 42s"
     };
@@ -283,6 +352,39 @@ app.get("/api/pilgrim/heatmap", async (req, res) => {
   }
 });
 
+// Lost & Found routes
+app.post("/api/pilgrim/lost-found", async (req, res) => {
+  try {
+    const reportData = {
+      type: req.body.type, // 'missing_person' or 'found_item'
+      name: req.body.name,
+      description: req.body.description,
+      age: req.body.age,
+      lastSeenLocation: req.body.lastSeenLocation,
+      contactInfo: req.body.contactInfo,
+      reporterName: req.body.reporterName,
+      reporterPhone: req.body.reporterPhone,
+      additionalInfo: req.body.additionalInfo,
+      reportedBy: req.body.userId || 'anonymous'
+    };
+    
+    const report = await storage.createLostFoundReport(reportData);
+    console.log(`📋 Lost & Found Report Created: ${report.type} - ${report.name}`);
+    res.json({ message: "Report submitted successfully", report });
+  } catch (error) {
+    res.status(500).json({ message: "Failed to submit report" });
+  }
+});
+
+app.get("/api/pilgrim/lost-found", async (req, res) => {
+  try {
+    const reports = await storage.getLostFoundReports();
+    res.json(reports);
+  } catch (error) {
+    res.status(500).json({ message: "Failed to get reports" });
+  }
+});
+
 // Command Center routes
 app.get("/api/admin/overview", async (req, res) => {
   try {
@@ -337,6 +439,33 @@ app.post("/api/admin/communication", async (req, res) => {
   }
 });
 
+// Admin Lost & Found routes
+app.get("/api/admin/lost-found", async (req, res) => {
+  try {
+    const reports = await storage.getLostFoundReports();
+    res.json(reports);
+  } catch (error) {
+    res.status(500).json({ message: "Failed to get lost & found reports" });
+  }
+});
+
+app.put("/api/admin/lost-found/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status, notes } = req.body;
+    
+    const updatedReport = await storage.updateLostFoundStatus(id, status, notes);
+    if (!updatedReport) {
+      return res.status(404).json({ message: "Report not found" });
+    }
+    
+    console.log(`📋 Lost & Found Updated: ${updatedReport.name} - Status: ${status}`);
+    res.json(updatedReport);
+  } catch (error) {
+    res.status(500).json({ message: "Failed to update report" });
+  }
+});
+
 // Health check endpoint
 app.get("/api/health", (req, res) => {
   res.json({ 
@@ -352,5 +481,5 @@ app.listen(PORT, '0.0.0.0', () => {
   console.log(`📡 Server URL: http://localhost:${PORT}`);
   console.log(`🏥 Health Check: http://localhost:${PORT}/api/health`);
   console.log(`🔄 CORS enabled for: http://localhost:3000, http://localhost:5173`);
-  console.log(`📊 Sample data loaded: ${storage.heatmaps.size} heatmap points, ${storage.alerts.size} alerts\n`);
+  console.log(`📊 Sample data loaded: ${storage.heatmaps.size} heatmap points, ${storage.alerts.size} alerts, ${storage.lostFound.size} lost & found reports\n`);
 });
